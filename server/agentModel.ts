@@ -10,7 +10,14 @@ import { withFreshToken, accountModelFor, accountVisionFor, accountWithPick, cus
 import type { AccountKind, BuiltinAccountKind, ModelAccount } from './modelAccounts.ts'
 import { customProviderFetch } from './customProviderFetch.ts'
 import { isCustomProviderKind, type CustomModel, type CustomProviderConfig } from '../shared/customProvider.ts'
-import { ModelAuthError, ModelUnavailableError, effortFor, runAzureTurn, runOpenAiTurn } from './openaiAgent.ts'
+import {
+  ModelAuthError,
+  ModelConfigurationError,
+  ModelUnavailableError,
+  effortFor,
+  runAzureTurn,
+  runOpenAiTurn,
+} from './openaiAgent.ts'
 import type { StopReason, TurnBlock } from './openaiAgent.ts'
 import {
   IMAGE_OMITTED_NOTE,
@@ -42,7 +49,7 @@ import {
  */
 
 export type ServerProvider = 'anthropic' | 'azure'
-export type Provider = ServerProvider | AccountKind | 'claude-local' | 'gemini-cloud'
+type Provider = ServerProvider | AccountKind | 'claude-local' | 'gemini-cloud'
 
 export interface AgentTurnRequest {
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
@@ -72,8 +79,7 @@ export interface AgentModel {
   run(req: AgentTurnRequest): Promise<AgentTurnResult>
 }
 
-export { ModelAuthError, ModelUnavailableError }
-export class ModelConfigurationError extends ModelAuthError {}
+export { ModelAuthError, ModelConfigurationError, ModelUnavailableError }
 
 /* ---------------------------------------------------------------- */
 /* the server tier: pays for everyone's free tasks                  */
@@ -248,6 +254,10 @@ export interface CustomTarget {
   headers?: Record<string, string>
 }
 
+/** The Messages API version a custom Anthropic-compatible endpoint is spoken
+ *  to in, whatever version the SDK has moved on to for Anthropic's own API. */
+export const CUSTOM_ANTHROPIC_VERSION = '2023-06-01'
+
 /**
  * One turn on a custom provider's model, over the API type its person
  * picked. Every request goes through customProviderFetch (public addresses
@@ -262,8 +272,19 @@ export function customTurn(target: CustomTarget, model: CustomModel): AgentModel
       apiKey: apiKey || null,
       baseURL: config.baseUrl,
       fetch: customProviderFetch,
-      /* no key: say so explicitly, or the SDK refuses to send anything */
-      defaultHeaders: { ...headers, ...(apiKey ? {} : { 'X-Api-Key': null }) },
+      /* What compatible endpoints are built against, and what discoverCustomModels
+         sends them: the key as X-Api-Key under API version 2023-06-01. The SDK
+         would send it as Authorization: Bearer under its own, newer version. With
+         no key the header is omitted explicitly, or the SDK refuses to send
+         anything; omitting Authorization also keeps a credential from this
+         server's environment away from someone else's endpoint. */
+      defaultHeaders: {
+        'anthropic-version': CUSTOM_ANTHROPIC_VERSION,
+        Authorization: null,
+        ...(apiKey ? { 'X-Api-Key': apiKey } : {}),
+        ...headers,
+        ...(apiKey ? {} : { 'X-Api-Key': null }),
+      },
     })
     return async (req) => {
       try {
@@ -308,7 +329,8 @@ export function customTurn(target: CustomTarget, model: CustomModel): AgentModel
 export function withoutImages(messages: Anthropic.MessageParam[]): Anthropic.MessageParam[] {
   const note = { type: 'text' as const, text: IMAGE_OMITTED_NOTE }
   return messages.map((message) => {
-    if (typeof message.content === 'string') return message
+    /* a mid-conversation system message is text only: nothing to swap */
+    if (message.role === 'system' || typeof message.content === 'string') return message
     return {
       ...message,
       content: message.content.map((block) => {
