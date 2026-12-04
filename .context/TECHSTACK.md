@@ -852,7 +852,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   runtime answers `doop:snapshot` with its live document (`exportSnapshot`: what an HTML copy
   loses is captured first, every `<canvas>` as its pixels, each `<img>` at the source the
   browser picked, a `blob:` image as its bytes, every stylesheet as the CSSOM holds it, adopted
-  sheets included; `html: null` when a canvas is tainted, and the export goes to the server; `snapshotFrame` in
+  sheets included; an image still loading, lazy ones apart, is waited for first, since it has no picked source yet; `html: null` when a canvas is tainted, and the export goes to the server; `snapshotFrame` in
   `frameBridge.ts`, the store's HTML only when the frame is not mounted: a mounted frame that
   does not answer within its 15s is unreadable, and the server renders), `inlineDocument` turns it
   into one SVG sized to the frame, every image, stylesheet (both `@import` forms, cycles cut)
@@ -1789,6 +1789,17 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   selected; with one selected, or an element picked in it, only the links into and out of it, as
   Figma does); MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototypeBrowser.test.ts` drives the player in Chromium.
+- A mouse's Back and Forward buttons (`src/lib/sideButtons.ts`, `sideButtonStep` in `shared/prototype.ts`) never
+  move the browser's history on a canvas, as in Figma: there it is the pages opened before (in the desktop app,
+  the last tab). `CanvasPage` and the player refuse the step in the page's document (`takeSideButtons`), and the
+  frame runtime in a frame's own (`proto.ts`: a text edit, a playing screen), on `mousedown`, `mouseup` and
+  `auxclick` alike. In the player Back steps the prototype (closes an overlay, else one screen back)
+  and Forward does nothing; on the full-page route Forward is the history's, and Back is too while an earlier
+  screen is behind (by the entry's depth, which a reload and Restart keep, not the player's stack), leaving from
+  the first screen in a browser but not in the desktop shell (`sideButtonMove` in `src/lib/prototypePlayer.ts`).
+  A screen sends the step over a private port the player hands its runtime (`side-button`, as the editor's keys
+  travel), never as a window message, so a design's script cannot move the page's history. Tests: `sideButtons.browser.test.ts`, the Back
+  button cases in `prototype.browser.test.ts`, the side-button case in `prototype.test.ts`.
 
 ## 5. Security and Secrets
 
@@ -2025,7 +2036,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   itself (`process.exit` in a worker ends only the worker). It writes with `fs.writeSync(2)`: a
   worker's console goes through the blocked main thread. Debounced frame writes cannot be flushed
   in that exit. `[slow-op]` lines file any operation over `SLOW_OP_LOG_MS` (2 s) with the worst
-  event-loop delay (`monitorEventLoopDelay`) while it ran; event streams are left out. Tests:
+  event-loop delay (`monitorEventLoopDelay`) while it ran; event streams are left out. A room `join` and `page:load` are named in both too (`room join`,
+  with the frame count when the whole canvas is sent), though their parsing stays unscoped work. Tests:
   `stallWatchdog.test.ts`.
 
 - Docker - `Dockerfile` + `docker-compose.yml`; `docker compose up` runs the app container
