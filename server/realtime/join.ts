@@ -1,5 +1,4 @@
-import { env } from '../env.ts'
-import { deliveryMode } from '../frameViews.ts'
+import { viewMode } from '../../shared/frameViews.ts'
 import { frameStatusesOf } from '../workspaces.ts'
 import { landingPageOf } from '../componentLibrary.ts'
 import { canvasPages } from '../../shared/pages.ts'
@@ -23,7 +22,7 @@ import { rememberTokens, type SentFrames } from '../legacyFrames.ts'
 import { room, connectionFor, joinConnection } from './rooms.ts'
 import { send } from './delivery.ts'
 import { joinMark } from './access.ts'
-import { guestPresence, broadcast, canvasForInit, composeAhead } from './broadcast.ts'
+import { guestPresence, broadcast, canvasForInit, readyFrames } from './broadcast.ts'
 import { joinPage } from './pages.ts'
 import { agentsInRoom } from './presence.ts'
 
@@ -101,7 +100,8 @@ async function joinAsGuest(
     return
   }
   /* the last wait before `init`: nothing changes between it and the frames `init` gathers */
-  const ahead = await composeAhead(canvas.id, onDemand, composes, () => ws.readyState !== WebSocket.OPEN)
+  const opens = onDemand ? pageId : 'all'
+  const ready = await readyFrames(canvas.id, opens, composes, () => ws.readyState !== WebSocket.OPEN)
   if (ws.readyState !== WebSocket.OPEN) return
   canvas = store.getCanvas(canvasId)
   if (!canvas) {
@@ -116,7 +116,7 @@ async function joinAsGuest(
   const presence: Presence = { clientId, name: '', color: colorFor(clientId), kind: 'user', activeFrameId: null }
   const sent: SentFrames = new Map()
   if (!composes) rememberTokens(canvas)
-  const opened = canvasForInit(canvas, onDemand ? pageId : 'all', { composes, sent, canvasId: canvas.id }, ahead)
+  const opened = canvasForInit(canvas, opens, { composes, sent, canvasId: canvas.id }, ready)
   joinConnection({
     ws,
     canvasId,
@@ -183,10 +183,7 @@ export async function joinRoom(
     if (canvas) release = store.hold(msg.canvasId, NO_PAGES)
     // Guests use the existing room transport. The bounded REST endpoint
     // requires a session, so a guest could not retrieve a negotiated view.
-    const frameViews =
-      session && msg.frameViews && (!msg.frameViews.ifEnabled || env.DOOP_COMPACT_FRAME_STORAGE)
-        ? deliveryMode(msg.frameViews)
-        : undefined
+    const frameViews = session && msg.frameViews ? viewMode(msg.frameViews) : undefined
     const onDemand = !!frameViews || msg.pagesOnDemand === true
     const composes = frameViews ? frameViews === 'source' : msg.composesFrames === true
     if (!session) {
@@ -253,9 +250,20 @@ export async function joinRoom(
       ws.close(4403, 'no access')
       return
     }
-    /* the last wait before `init`, so `init` finds the frames it composed current; the
+    /* a browser that reads frames from the actor, on a canvas its actor writes (step 7a): the
+       actor is current by definition there, so the room sends it frames' metadata alone. A
+       new canvas whose seed is still on its way keeps the room's HTML for this visit */
+    const actorReads =
+      !frameViews &&
+      msg.actorReads === true &&
+      onDemand &&
+      composes &&
+      isActorCanvas(canvas.id) &&
+      !pendingSeed(canvas.id)
+    const opens = frameViews || actorReads ? 'none' : onDemand ? pageId : 'all'
+    /* the last wait before `init`, so `init` finds the frames it made ready current; the
        access and the canvas are checked again after it */
-    const ahead = await composeAhead(canvas.id, onDemand, composes, () => ws.readyState !== WebSocket.OPEN)
+    const ready = await readyFrames(canvas.id, opens, composes, () => ws.readyState !== WebSocket.OPEN)
     if (ws.readyState !== WebSocket.OPEN) return
     if (joinMark(msg.canvasId) !== changes) {
       ws.close(1011, 'access changed while joining')
@@ -278,22 +286,7 @@ export async function joinRoom(
     const silent = !!(session.session as { impersonatedBy?: string | null }).impersonatedBy
     const sent: SentFrames = new Map()
     if (!composes && !frameViews) rememberTokens(canvas)
-    /* a browser that reads frames from the actor, on a canvas its actor writes (step 7a): the
-       actor is current by definition there, so the room sends it frames' metadata alone. A
-       new canvas whose seed is still on its way keeps the room's HTML for this visit */
-    const actorReads =
-      !frameViews &&
-      msg.actorReads === true &&
-      onDemand &&
-      composes &&
-      isActorCanvas(canvas.id) &&
-      !pendingSeed(canvas.id)
-    const opened = canvasForInit(
-      canvas,
-      frameViews || actorReads ? 'none' : onDemand ? pageId : 'all',
-      { composes, sent, canvasId: canvas.id, frameViews },
-      ahead,
-    )
+    const opened = canvasForInit(canvas, opens, { composes, sent, canvasId: canvas.id, frameViews }, ready)
     joinConnection({
       ws,
       canvasId: msg.canvasId,

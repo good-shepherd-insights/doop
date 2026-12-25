@@ -1,3 +1,4 @@
+import { RetryLaterError } from './retryLater.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 import { canvasPages, framePageId, pageFrames } from '../shared/pages.ts'
 import { htmlLoaded, unloadHtml } from './frameHtml.ts'
@@ -13,7 +14,7 @@ export type HoldScope = 'all' | PageScope
 const MAX_LOAD_PASSES = 3
 
 /** The caller can try again once the canvas settles. */
-export class CanvasLoadConflict extends Error {
+export class CanvasLoadConflict extends RetryLaterError {
   constructor() {
     super('The canvas changed while loading. Please try again.')
     this.name = 'CanvasLoadConflict'
@@ -37,15 +38,16 @@ interface CanvasHost {
   adopt(canvas: Canvas): void
   open(id: string): Promise<Canvas | undefined>
   loadContent(id: string): Promise<void>
-  openActor(id: string, pages: readonly string[] | 'all', frames: readonly string[]): Promise<void> | undefined
+  /** Undefined when the canvas is open. */
+  openDesign(id: string, pages: readonly string[] | 'all', frames: readonly string[]): Promise<void> | undefined
   fetchHtml(id: string, frames: readonly string[]): Promise<void>
   loaded(canvas: Canvas, read: boolean): void
   lastPageDropped(canvas: Canvas): void
 }
 
 /** One source of truth for which canvases and pages are in use. Loading and
- * eviction share the same counters. The store owns frame contents, actor
- * connections and the final decision about retaining linked libraries. */
+ * eviction share the same counters. The store owns frame contents and the
+ * final decision about retaining linked libraries. */
 export class CanvasLifecycle {
   private readonly host: CanvasHost
   constructor(host: CanvasHost) {
@@ -147,7 +149,7 @@ export class CanvasLifecycle {
       /* what frames are rendered from comes first: a stored frame's references are written
          out from the canvas's components as it is taken into memory (`wakeHtml`) */
       await this.host.loadContent(canvasId)
-      const opening = this.host.openActor(canvasId, pageIds, frameIds)
+      const opening = this.host.openDesign(canvasId, pageIds, frameIds)
       if (opening) await opening
       let read = !!opening
       /* A write can move another frame onto these pages or invalidate a worker
@@ -327,7 +329,6 @@ export class CanvasLifecycle {
     }
     if (!used.size) {
       this.pagesUsed.delete(canvasId)
-      /* canvas-actors: stop following its actor until the canvas loads again */
       this.host.lastPageDropped(canvas)
     }
     return dropped
@@ -364,8 +365,9 @@ export class CanvasLifecycle {
     return idle
   }
 
-  residentIds(openActors: ReadonlySet<string>) {
-    return new Set([...this.canvasUsed.keys(), ...this.pagesUsed.keys(), ...this.holds.keys(), ...openActors])
+  /** Every canvas something opened, loaded or holds. */
+  residentIds() {
+    return new Set([...this.canvasUsed.keys(), ...this.pagesUsed.keys(), ...this.holds.keys()])
   }
 
   *pageCounts() {
