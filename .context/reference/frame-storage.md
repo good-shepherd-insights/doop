@@ -82,6 +82,15 @@ page: [INDEX.md](INDEX.md).
   (`htmlLoaded`, `carriesHtml`) must know all three ways: plain, a small frame's getter and a large one's. Tests:
   `framesInMemory.test.ts` (one measures the heap), `largeFrameRoom.server.test.ts` (what open clients are sent),
   `frameCompaction.test.ts`, `propagation.test.ts`.
+- One frame read by an agent (`readFrame`, `inspectFrameInstances`; `server/frameRead.ts`): MCP `get_frame`, the
+  Doop Agent's `get_frame_html` and `GET /api/v1/frames/:id/html` read a frame through these alone, never `frame.html`.
+  A small frame is read on the request thread, and so is a large one whose answer is at hand: its map tells it without
+  the HTML being written out or much of it parsed (`agentFrameAtHand`, `server/framePatch.ts`), or its HTML is in
+  memory and the composed document is asked for. Anything else is a job (`server/frameChange/readFrame.ts`): a frame
+  with a component's main in it, one whose slots have to be read from HTML that is not in memory, and every inspection
+  of a large frame's instances (`server/instanceInspection.ts`). The answer is of the frame as it was at the call,
+  whatever is written to it meanwhile, so a caller takes the version it answers with (the `ETag`) at the call too. The
+  HTML a job had to write out is kept for the next reader. Tests: `frameRead.test.ts`, `largeFrameSaves.server.test.ts`.
 - Many frames' HTML at once (`writtenFrames`, `server/writeOut.ts`): what sends a page or a canvas whole
   first has its frames written out on a worker, and then reads each through `whole(frame)`. Read one after
   another they are written out on the request thread, every one of them on a canvas larger than `largeViews`
@@ -247,8 +256,10 @@ page: [INDEX.md](INDEX.md).
   lossless references and supply expanded HTML on demand. Each verified view keeps its
   length, empty state and design sync marker for canvas summaries and preview cards.
   A deferred component refresh measures them on its first successful render. Larger, mixed and recovered
-  frames keep the compatible view. A supported signed-in client can negotiate metadata
-  in the room and page documents from `GET /api/canvases/:id/frame-views`. The editor
+  frames keep the compatible view. A supported client, a signed-out visitor on a share link included,
+  can negotiate metadata in the room and page documents from `GET /api/canvases/:id/frame-views`
+  (`server/routes/frameViews.ts`, ahead of the session gate: `requireReader` answers a guest the same 401
+  for a private canvas and a missing one). The editor
   loads the active page in batches of up to 12 frames, prioritizing explicit reads and
   frames near the current view. When at least 24 mounted iframes are waiting for their first
   document acknowledgement, automatic reads pause so browser startup work does not pile up
