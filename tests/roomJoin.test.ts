@@ -1,21 +1,17 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import * as actions from '../server/actions.ts'
-import { store } from '../server/store.ts'
+import * as actions from '../server/canvas/actions.ts'
+import { store } from '../server/canvas/store.ts'
 import { broadcast } from '../server/realtime/broadcast.ts'
 import { joinRoom } from '../server/realtime/join.ts'
 import { connectionFor, leaveConnection } from '../server/realtime/rooms.ts'
 import type { ServerMessage } from '../shared/types.ts'
 
-vi.mock('../server/access.ts', () => ({
+vi.mock('../server/workspaces/access.ts', () => ({
   canvasRole: async () => 'view',
   canvasAccessFor: async () => ({ role: 'view', approver: false }),
 }))
-vi.mock('../server/db/persist.ts', () => ({
-  saveCanvas: () => {},
-  readComments: async () => [],
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 afterEach(() => vi.restoreAllMocks())
 

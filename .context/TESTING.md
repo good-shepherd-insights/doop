@@ -8,7 +8,7 @@ demand (not auto-imported): open it before writing or debugging a server or brow
 
 - `bunx vitest run --changed origin/main` runs the tests that import what you changed, directly or through other files.
 - It misses most server and browser tests: they start the server or load the built app, which Vitest does not see as an
-  import (a change to `server/folders.ts` does not pick `folders.server.test.ts`). Search `tests/` for the module, route
+  import (a change to `server/workspaces/folders.ts` does not pick `folders.server.test.ts`). Search `tests/` for the module, route
   or component you changed and run those files too.
 - Run `bun install` first in a new checkout. It generates `server/optionalEnv.ts`, and without that file `--changed`
   selects most of the suite.
@@ -48,6 +48,12 @@ demand (not auto-imported): open it before writing or debugging a server or brow
   server runs (after `server.settleWrites()`), and `server.dropIdle(canvasId)` drops a canvas from memory, so the next
   request reads it from storage. Restart only when the restart is what the test is about, such as sockets on the
   actor runtime, which outlive the server that let them in.
+- A test that runs without a database mocks `server/db/persist.ts` with the shared stand-in
+  (`tests/support/persistStandIn.ts`), never with a stub of its own:
+  `vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())`.
+  It takes every write and holds nothing to read, except activity lines and frame versions, which it lists back. A
+  test about one call replaces that one (`persistStandIn({ saveTask: … })`) or watches it with `vi.spyOn`. The stand-in
+  is typed as the module: a function added to `persist.ts` fails the type check until it is there too.
 - Browser tests drive one shared Chromium and one fixture server (`tests/browser.ts`), which
   `tests/globalSetup.browser.ts` starts before any worker runs. The server hands out a production build:
   `tests/fixtures.vite.config.ts` is the app's own build with every `tests/fixtures/*.html` as an
@@ -69,7 +75,7 @@ demand (not auto-imported): open it before writing or debugging a server or brow
   Silicon the container uses Debian's Chromium, since Chrome for Testing has no Linux arm64 build.
 - A test that needs the local actor runtime skips itself on `process.env.DURABLE_ACTORS_CONTROL_PLANE_URL`, so the
   ordinary run needs none. `bun run test:actors` starts a runtime and runs every test file that names a
-  `DURABLE_ACTORS_*` setting (`scripts/actorTests.ts`); CI's `test-actors` job is that command, its browser tests on
+  `DURABLE_ACTORS_*` setting (`scripts/actor-tests.ts`); CI's `test-actors` job is that command, its browser tests on
   a runner of their own. So the gate itself puts a file in the job, in any project, for the whole file or one test of
   it, with no name or list to keep up. Write it in the test file: a gate in a helper under `tests/` is refused, by the
   command and by `tests/actorTests.fast.test.ts`.

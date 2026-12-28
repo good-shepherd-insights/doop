@@ -32,7 +32,7 @@ import { componentClosure, sourceOf } from './frameCompose.ts'
 import type { FrameMap } from './frameMap.ts'
 import { hostIconLinks } from './hostedIcons.ts'
 import { refuseUnclosedUses } from './writeRefusal.ts'
-import { restingHtml, rendersWhole } from './frameRest.ts'
+import { rendersWhole } from './frameRest.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 
 /**
@@ -44,11 +44,11 @@ import { DOOP_ATTR } from './doopAttrs.ts'
  *
  * It reads and writes the canvas through a `FrameWriteStore` and nothing else, so the
  * same pass runs wherever a canvas's components and frames are kept: on the server over
- * its in-memory store (server/components.ts, which adds the journal, the work budget and
+ * its in-memory store (server/canvas/components/components.ts, which adds the journal, the work budget and
  * library adoption around it), and in a canvas actor over its own SQLite
  * (actors/actorWriteStore.ts). What a write does besides (the canvas's font faces, its token
  * block, lean storage's stripping) is not this pass's: the caller runs those on what this
- * returns (`prepareStoredWrite`'s `finish`), so nothing here knows fonts or tokens.
+ * returns (`prepareFrameDocument`'s `finish`), so nothing here knows fonts or tokens.
  */
 
 /** What preparing a frame write reads and writes of one canvas. Every method is
@@ -356,7 +356,7 @@ export function prepareFrameHtml(
   } catch (error) {
     /* out of budget part of the way: whoever runs the write undoes a main folded into its
        definition and a component taken up from the library (the server's write boundary,
-       server/journal.ts; an actor's transaction), so neither outlives the frame write that
+       server/db/writes/journal.ts; an actor's transaction), so neither outlives the frame write that
        is now not happening.
        Markup nested past the call stack: the write itself still has to land */
     if (!(error instanceof RangeError)) throw error
@@ -459,15 +459,6 @@ export function blankComponent(
   }
 }
 
-export interface StoredWrite extends PreparedHtml {
-  /** the document as memory holds the frame: prepared, finished, and without what the
-   *  canvas supplies to every frame where frames are stored lean */
-  html: string
-  /** the document as the frame is stored: `html` with its instances as references where
-   *  the store keeps frames compactly */
-  stored: string
-}
-
 /**
  * A frame write prepared and finished, in the form memory holds the frame in: the components
  * pass, then `finish` (what a write does to the prepared document that this pass knows
@@ -488,25 +479,4 @@ export function prepareFrameDocument(
   const prepared = prepareFrameHtml(store, frameId, incoming, by, priorHtml, options)
   const finished = finish(prepared.html)
   return { ...prepared, html: store.leanFrames ? sourceOf(finished, store.components()) : finished }
-}
-
-/**
- * A frame write prepared (`prepareFrameDocument`) and brought to the form it is stored in as
- * well (`restingHtml`, which the server applies where the row is written), for a store that
- * does it all in one step (a canvas actor).
- */
-export function prepareStoredWrite(
-  store: FrameWriteStore,
-  frameId: string,
-  incoming: string,
-  by: string,
-  priorHtml = '',
-  finish: (html: string) => string = (html) => html,
-  options: PrepareOptions = {},
-): StoredWrite {
-  const prepared = prepareFrameDocument(store, frameId, incoming, by, priorHtml, finish, options)
-  return {
-    ...prepared,
-    stored: store.compactFrames ? restingHtml(prepared.html, store.components()) : prepared.html,
-  }
 }
