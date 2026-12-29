@@ -1,13 +1,47 @@
 # Database first: the packages
 
-Owner: kgoedecke. Read against `origin/main` at `39558b10`. A is merged, E is in progress.
+Owner: kgoedecke. First read against `origin/main` at `93452b49`.
 
-Today many changes go to memory first and to Postgres afterwards, in the background. The server can answer "saved"
-before anything is stored, and a write that fails for good is only logged: the change is gone at the next restart.
-Six packages turn that around. Postgres holds the truth, a change is stored before it is answered, and requests read
-it from Postgres.
+Postgres holds the truth: a change is stored before it is answered, and a request reads it from Postgres. The first
+half is done, so what is left is about reading. A list in memory that is not read again shows a second server, or a
+change made in the database, only after a restart, and a table loaded at start grows with every customer.
 
-`accessWrite` (`server/workspaces/accessReads.ts`) already works this way for who may open what. Every package follows it.
+`accessWrite` and the held reads in `server/workspaces/accessReads.ts` show both halves. Every package follows them.
+
+## Where it stands
+
+### Read from memory: whole tables, loaded at start
+
+`server/bootstrap.ts` loads these, and nothing reads them again until the next restart:
+
+| What                         | Where                                                                   | Package |
+| ---------------------------- | ----------------------------------------------------------------------- | ------- |
+| Fonts                        | `server/assets/fontLibrary.ts`; read on every frame write               | H       |
+| Published library components | `published` in `server/canvas/components/componentLibrary.ts`; the same | H       |
+
+### Belongs in memory
+
+- The open document: a canvas's row, its frames' fields, pages, components, tokens and style guides. The renderer reads
+  them for every frame it draws.
+- Cursors, presence, running streams, rooms, rate limits and upload tickets.
+- Short, bounded caches: a person's access and a workspace's folders (10 s), feature flags (read again every 30 s).
+
+### Done
+
+- **A.** Billing changes are stored before they are answered.
+- **D.** So are comments, decisions, tasks, feedback, tokens, style guides, library listings and the canvas row: they
+  go to Postgres with the operation that made them ([canvas-writes.md](../reference/canvas-writes.md)).
+- **E.** Folders and groups are read from Postgres.
+- **A2.** So is what a workspace pays for, from tables of its own (`server/workspaces/workspaceBilling.ts`). Left: its
+  old columns ([below](#columns-to-drop)).
+- **B.** So are comments (`server/canvas/actions/comments.ts`), decisions and suggested rules (`memory.ts` beside it).
+- **C.** So are agent tasks, cards and the feedback on them (`tasks.ts`, `cards.ts` and `feedback.ts` beside it).
+- **F.** So are workspaces, their settings and their members (`server/workspaces/workspaces.ts`,
+  `workspaceMembers.ts`). An open canvas holds what it needs of its workspace (`server/canvas/heldWorkspaces.ts`).
+  Deleting a workspace removes all it has with its row, by foreign keys.
+- **G.** So are skills and custom agents (`skills.ts` and `customAgents.ts` in `server/workspaces/`), webhooks
+  (`server/integrations/webhooks.ts`), the instance settings (`server/accounts/instanceSettings.ts`) and backgrounds
+  (`server/assets/backgrounds.ts`).
 
 ## Rules for every package
 
@@ -30,103 +64,43 @@ it from Postgres.
   that refuses it (`alter table … add constraint … check (false) not valid`).
 - "Survives a restart" tests of the package become a look at the row with `server.sql()`. Tests of loading a list
   into memory and dropping it go with the code they test.
-- The matching `reference/` page describes the new way. `queueRowWrite` loses the package's callers.
+- The matching `reference/` page describes the new way.
 - All checks green, `addons / combined` included: the add-ons may use what the package changes.
 
-## Overlap with work in progress
+## Package left
 
-Two branches that are not merged change the same code (read on 2026-12-25):
+### H. Fonts and library components (medium)
 
-- `kgoedecke/rows-before-answer` stores the rows of every operation with its commit, before the answer: comments,
-  decisions, tasks, feedback, tokens, guidelines, library listings, activity and the canvas row. That is all of D and
-  the first rule for B and C. The lists in memory stay, so B and C are then only about reading from Postgres. If that
-  branch is not merged, B, C and D stand as written.
-- `kgoedecke/api-contract` rewrites the routes in `workspaces/routes/folders.ts` and `workspaces/workspaces.ts`. E changes the
-  first as little as it can; F waits for the branch.
+- **Problem:** the same, but a frame write reads them midway, where it cannot wait.
+- **Do:** hold what a canvas's workspace has with the canvas, read when it opens and again after a change, as its
+  folders are (`loadWorkspaceFolders`). A canvas outside a workspace uses its owner's own fonts (`fontsForCanvas`):
+  hold those the same way.
+- **Tests:** `workspaceLibrary`, `libraryPlan`, the font tests, and one for the fonts of a personal canvas.
 
-## Packages
+## Columns to drop
 
-### A. Billing, and the shared pattern (small) - done
+An insert names every column in `schema.ts`, used or not, so dropping one breaks the server that still runs during a
+deploy, and a rollback. It takes two releases: first out of `schema.ts`, with a migration that leaves the column in the
+database, then `DROP COLUMN`. A column without a default needs one in the first step.
 
-- **Problem:** `setSeatsBought` and `setCustomer` (`server/workspaces/workspaces.ts`) change memory and send one write that nobody
-  awaits or retries. A lost seat count comes back wrong after a restart. A lost customer id makes the next checkout
-  create a second Stripe customer. A refused seat change sends two writes with no order between them.
-- **Do:** await both writes, in order. The checkout, seats, sync and portal routes, `applySubscriptionNow` and the
-  Stripe webhook read the workspace's billing fields from Postgres; the "is this event older" check and the update run
-  on the locked row. `ensureCustomer` passes Stripe an idempotency key made from the workspace id, the email and the
-  name: Stripe refuses a key that comes back with other details, so the id alone would block a checkout after a rename.
-- **Also:** turn `AccessNotSaved` and its error handler into a general "not saved" error and helper that the other
-  packages use. Access keeps its own code in the answer.
-- **Files:** `server/workspaces/workspaces.ts` (billing part), `server/workspaces/billing.ts`, `server/workspaces/accessReads.ts`,
-  `server/http/middleware/errors.ts`, the MCP and resident tool error paths.
-- **Tests:** `billing.server.test.ts`.
+| Column                                                     | Now                             |
+| ---------------------------------------------------------- | ------------------------------- |
+| `components.history`                                       | out of `schema.ts` since `0093` |
+| the old billing columns of `workspaces` (listed in `0095`) | out of `schema.ts` since `0095` |
 
-### B. Comments and design memory (medium)
+## Queries in one place
 
-- **Problem:** `commentLog.ts` and `memory.ts` hold a canvas's comments, decisions and proposals while it is open.
-  Their saves are given up on after four tries.
-- **Do:** read and write them in Postgres and delete the lists, their loading and their eviction. `work.ts` (what the
-  resident agent picks up next) becomes async here.
-- **Files:** `server/canvas/actions/commentLog.ts`, `comments.ts`, `annotations.ts`, `memory.ts`, `work.ts`,
-  `server/realtime/join.ts`, `server/agents/mcp/tools/collaboration.ts`, the comment and decision parts of
-  `server/db/persist.ts`.
-- **Tests:** `canvasCommentsRoute`, `commentsOnDemand`, `decisions.browser`.
+A canvas's design is behind one interface already (`CanvasBackend` in `server/canvas/canvasBackend.ts`). Of the other
+tables, most are changed in one file. The rest are not, so a rule about their rows has to be kept in several places.
 
-### C. Agent tasks and feedback (large)
-
-- **Problem:** the same for `taskLog.ts`: a board card or a reply to an agent can be lost, and claims are settled in
-  memory.
-- **Do:** as in B. Claiming a card or a reply is one `UPDATE … WHERE`. `resumeUntil` (`tasks.ts`) is keyed by the task
-  object today and needs the task's id.
-- **Watch:** `set_status` runs often. Measure a tool call before and after.
-- **Files:** `server/canvas/actions/taskLog.ts`, `tasks.ts`, `cards.ts`, `feedback.ts`, `work.ts`, `server/agents/resident.ts`,
-  `server/agents/mcp/feedback.ts`, `server/canvas/routes/cards.ts`, `server/realtime/join.ts`, the task part of `persist.ts`.
-- **Tests:** `tasksOnDemand`.
-
-### D. Tokens, style guides, library listings and the canvas row (medium)
-
-- **Problem:** the same background saves, for parts of the canvas itself.
-- **Do:** store before answering. These stay in memory while the canvas is open: the renderer reads them for every
-  frame it draws, in some 25 files. They are part of the open document, as its frames are.
-- **Watch:** a token rename rewrites frames too, inside a canvas write (`reference/canvas-writes.md`). A canvas kept in
-  an actor stores its tokens there and does not change.
-- **Files:** `server/canvas/actions/tokens.ts`, `guidelines.ts`, `server/canvas/components/componentLibrary.ts`, `server/canvas/canvasWrites.ts`, `server/canvas/store.ts`, the matching
-  parts of `persist.ts`.
-- **Tests:** `designTokens`, `guides`, `community`.
-
-### E. Folders and groups (medium)
-
-- **Problem:** `folders.ts` loads every folder, group and grant at start. Access is read from Postgres already, so there
-  are two answers to the same question.
-- **Do:** replace the five maps with queries and delete `hydrateFolders`. Renames are stored before they answer.
-- **Files:** `server/workspaces/folders.ts`, `server/workspaces/routes/folders.ts`, `server/canvas/canvasPlacement.ts`, `server/agents/mcp/tools/folders.ts`,
-  `server/agents/mcp/tools/canvases.ts`, `server/bootstrap.ts`.
-- **Tests:** `folders`.
-
-### F. Workspaces, members and invites (large)
-
-- **Problem:** as in E, for `workspaces.ts`.
-- **Do:** as in E. The getters become async (`getWorkspace`, `hasRole`, `workspaceMemberIds`, `planFor`,
-  `frameStatusesOf` and the rest), so about 20 files that call them change with it.
-- **Watch:** callers that ask in a loop get one query for the whole list.
-- **Files:** `server/workspaces/workspaces.ts` and the callers of its getters.
-- **Tests:** `workspaces`, `instanceSettings`.
-
-## Order
-
-| Wave | Packages | Starts when                                                                   |
-| ---- | -------- | ----------------------------------------------------------------------------- |
-| 1    | A        | done                                                                          |
-| 2    | E        | now                                                                           |
-| 3    | B        | `rows-before-answer` is merged or dropped; D too, if it is dropped            |
-| 4    | C, F     | C after B (both change `work.ts` and `join.ts`), F after E and `api-contract` |
-
-`persist.ts` is touched by B, C and D, each in its own part.
+- **Do:** one file changes a table, and others call its functions. Reads stay free: a join with `user` for a name is one
+  query, and a function for each would make it two.
+- **Left,** one group per pull request:
+  1. the canvas row, changed from folders, workspaces and share links
+  2. members and invites, the Slack and Linear installations, a workspace's plan, avatars and image descriptions
+  3. moving a canvas to its actor and back (`canvasMoves.ts`), and `serverPropertyEdit.ts`
 
 ## Not in these packages
 
-- **Design edits.** A frame's HTML is still stored 400 ms after an edit, so a crash can lose the last moment of work.
+- **Design edits.** A frame's HTML is stored 400 ms after an edit, so a crash can lose the last moment of work.
   It needs its own design, because edits stream in.
-- **What belongs in memory:** open canvases, cursors, presence and running streams.
-- **Other lists loaded at start:** webhooks, skills, custom agents, fonts, library components, instance settings. The
-  same treatment fits them once E and F have shown the way.

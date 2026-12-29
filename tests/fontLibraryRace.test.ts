@@ -38,7 +38,7 @@ vi.mock('../server/db/index.ts', () => {
 })
 
 const membership = { member: true }
-vi.mock('../server/workspaces/workspaces.ts', () => ({ isWorkspaceMember: () => membership.member }))
+vi.mock('../server/workspaces/workspaceMembers.ts', () => ({ isWorkspaceMember: async () => membership.member }))
 
 describe('addFont', () => {
   it('keeps one entry per face when the same face is uploaded concurrently', async () => {
@@ -56,7 +56,7 @@ describe('addFont', () => {
   })
 
   it('leaves no row behind when the workspace is deleted mid-upload, and refuses later uploads', async () => {
-    const { addFont, dropWorkspaceFonts, listFonts } = await import('../server/assets/fonts.ts')
+    const { addFont, forgetWorkspaceFonts, listFonts } = await import('../server/assets/fonts.ts')
     const scope = { workspaceId: 'ws1' }
     const user = { id: 'u1', name: 'U' }
     membership.member = true
@@ -64,7 +64,7 @@ describe('addFont', () => {
     const inFlight = addFont(scope, user, woff2({ family: 'Gone Sans' }), 'a.woff2')
     await Promise.resolve()
     membership.member = false // deleteWorkspace drops the members first
-    await dropWorkspaceFonts('ws1')
+    await forgetWorkspaceFonts('ws1')
     await inFlight.catch(() => {})
     expect(listFonts(scope, user.id)).toEqual([])
     await expect(addFont(scope, user, woff2({ family: 'Late Sans' }), 'b.woff2')).rejects.toThrow(/no longer exists/)

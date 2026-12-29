@@ -6,13 +6,14 @@ import { messageOf } from '../../http/http.ts'
 import type { StorybookOffer } from '../../../shared/storybookSource.ts'
 import { storybookBase } from '../../../shared/storybookIndex.ts'
 import { readStorybook } from './importer.ts'
+import { RetryLaterError } from '../../lib/retryLater.ts'
 import { jobById, jobView, startStorybookJob, StorybookBusyError } from './jobs.ts'
 import { deleteSource, publicView, sourceById, sourceByUrl, sourcesOf } from './sources.ts'
 
 /**
  * The import section's HTTP surface, under /api/canvases/:id/storybook (edit role): read a
  * Storybook's components, import a pick, list and sync what the canvas imports from.
- * Spec: .context/specs/storybook-import.md, "Surfaces".
+ * See .context/reference/storybook.md, "Surfaces".
  */
 
 const NOT_FOUND = refuse(404, 'not found')
@@ -26,6 +27,8 @@ const orWhyNot =
       return await work(request)
     } catch (error) {
       if (error instanceof StorybookBusyError) return refuse(409, error.message)
+      /* not saved, or busy: nothing is wrong with what was asked */
+      if (error instanceof RetryLaterError) throw error
       const message = messageOf(error, fallback)
       console.warn('[storybook]', fallback, message)
       return refuse(400, message)

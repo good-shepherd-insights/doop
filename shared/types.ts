@@ -456,7 +456,7 @@ export interface Presence {
 }
 
 /** A unit of work an agent announced via set_status. A new status completes the previous task.
- *  Board cards are the same object: a human queues one (queuedBy set, agentName empty)
+ *  Cards are the same object: a human queues one (queuedBy set, agentName empty)
  *  and an agent claims it — cards stay open until explicitly completed. */
 export interface AgentTask {
   id: string
@@ -473,17 +473,15 @@ export interface AgentTask {
   endedAt?: number
   /** inferred by the server from frame edits (agent never called set_status) */
   auto?: boolean
-  /** a job with countable steps (an import): how far along it is. Live only
-   *  — not persisted; a task whose server died mid-job is closed on expiry */
+  /** a job with countable steps (an import): how far along it is */
   progress?: { done: number; total: number }
   /** when the run this status belongs to began: carried from each status to
-   *  the next, so the Live Activity's start survives the task log's trim.
-   *  Live only — after a restart the start is rebuilt from the retained log */
+   *  the next, so the Live Activity keeps its start however many there are */
   runStartedAt?: number
   /** frames the agent edited while this task was open, most recent last —
    *  lets the Agents panel jump the camera to where the work happened */
   frameIds?: string[]
-  /** human who queued this as a board card */
+  /** human who queued this card */
   queuedBy?: string
   /** account id of that human — decides which model credential runs the card */
   queuedByUserId?: string
@@ -491,25 +489,25 @@ export interface AgentTask {
   /** unsuccessful agent attempt; failed work waits for an explicit human retry */
   failedAt?: number
   failureReason?: string
-  /** board cards: the closing words of the latest agent run that worked on
+  /** cards: the closing words of the latest agent run that worked on
    *  the card — what the Agents tab's chat shows as the agent's answer */
   reply?: string
   /** the model that run ran on, as its label reads ("ChatGPT (gpt-6.2, medium effort)") */
   ranOn?: string
-  /** board cards: ordered agent-role ids the card walks through, one at a time.
+  /** cards: ordered agent-role ids the card walks through, one at a time.
    *  Absent on status tasks and on cards queued before pipelines existed. */
   pipeline?: string[]
-  /** board cards: ids of reference image frames uploaded with the prompt */
+  /** cards: ids of reference image frames uploaded with the prompt */
   attachments?: string[]
   /** index into pipeline of the stage that is queued or running right now */
   stage?: number
   /** The frames or elements selected when this card was queued. */
   scope?: CardScope
-  /** structured board cards the resident runner dispatches on, instead of
+  /** structured cards the resident runner dispatches on, instead of
    *  handing the title to the chat agent. Absent on prompt cards. */
   kind?: RepoCardKind
   payload?: RepoCardPayload
-  /** board cards: the connection and model the composer picked for this
+  /** cards: the connection and model the composer picked for this
    *  card; absent runs on the requester's Settings default */
   runner?: RunnerPick
 }
@@ -542,7 +540,7 @@ export interface RepoScreenRef {
 export interface RepoCardPayload {
   connectionId: string
   repo: string
-  /** one import = one click; groups the cards it queued on the board */
+  /** one import = one click; groups the cards it queued */
   importId: string
   /** the screen to sketch — absent on a design-system card */
   screen?: RepoScreenRef
@@ -569,8 +567,7 @@ export interface TaskFeedback {
   /** whose work the feedback is about (the task's agent), not who must handle it */
   agentName: string
   /** that agent's identity (shared/agentIdentity.ts), which gets first pick
-   *  for a minute (OWNER_FIRST_MS). Not stored: after a restart nobody is
-   *  still at work to wait for. */
+   *  for a minute (OWNER_FIRST_MS). Known from its task, and only while it waits. */
   agentKey?: string
   /** the resident agent this is routed to; unset = open to any agent */
   targetAgent?: string
@@ -724,14 +721,17 @@ export type ClientMessage =
        *  a component's stylesheet change */
       composesFrames?: boolean
       /** the browser reads frames' HTML from the canvas's actor itself (src/lib/actorReads.ts,
-       *  .context/plans/actor-owns-writes.md step 7a). On a canvas kept in an actor, a
+       *  .context/reference/actor-writes.md). On a canvas kept in an actor, a
        *  signed-in browser that composes and reads pages on demand is then sent frames'
        *  metadata alone (and the HTML of a frame mid-stream on a page it shows); `init` says
        *  whether it was taken (`actorReads`). Anywhere else it changes nothing */
       actorReads?: boolean
       pageId?: string
       frameId?: string
+      /** The server closes with 1009 when uncompressed UTF-8 JSON exceeds this byte limit. */
+      maxEventBytes?: number
     }
+  | { type: 'room:limits' }
   /** the browser opens a page whose frames' HTML it does not hold (or holds stale) */
   | { type: 'page:load'; pageId: string }
   /** the pages the browser shows (the editor's page, a prototype's screens):
@@ -747,6 +747,7 @@ export type ClientMessage =
   | { type: 'frame:drag'; frameId: string; x: number; y: number; width: number; height: number; rotation?: number }
 
 export type ServerMessage =
+  | { type: 'room:limits'; version: 1 }
   | {
       type: 'init'
       canvas: WireCanvas

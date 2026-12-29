@@ -205,7 +205,7 @@ export interface State {
    *  notice (an export in flight) stays up until the next notice replaces it. */
   notice: Notice | null
   /** the free-tier wall is showing — in the store so any surface that hits
-   *  the resident-task limit (board, prompt bar, element comment) can raise it */
+   *  the resident-task limit (prompt bar, element comment) can raise it */
   limitWall: boolean
   /** bumped whenever the allowance could have changed (a model account was
    *  connected or dropped) so every meter on screen re-reads it */
@@ -1326,8 +1326,8 @@ function offPage(s: State, frameId: string, pageId: string): Partial<State> {
 }
 
 /** A frame read from the actor over the copy here: the read's fields and HTML, keeping what the
- *  room alone says: the sign-off (it lives in Postgres, .context/plans/actor-owns-writes.md
- *  Decisions, with `approvedVia`) and the rendering count at this version. */
+ *  room alone says: the sign-off (it lives in Postgres, .context/reference/actor-writes.md,
+ *  with `approvedVia`) and the rendering count at this version. */
 function mergeRead(held: Frame, read: Frame): Frame {
   const { rendered, approval, ...rest } = held
   const { approval: _actorApproval, ...fields } = read

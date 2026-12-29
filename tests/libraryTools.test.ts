@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 /* a workspace is its id here: creating a real one writes to the database. Its
@@ -14,21 +15,23 @@ const policy = vi.hoisted(() => ({ adminsOnly: false, admin: '' }))
 vi.mock('../server/workspaces/workspaces.ts', async (original) => ({
   ...(await original<typeof import('../server/workspaces/workspaces.ts')>()),
   getWorkspace: (id: string) => ({ id, name: 'Team' }),
-  /* the account these tests connect as is in every workspace here */
-  isWorkspaceMember: (_id: string, userId: string | undefined) => userId === OWNER,
-  isActive: () => true,
-  mayPublishLibrary: (_workspaceId: string, userId: string | undefined) =>
+  mayPublishLibrary: async (_workspaceId: string, userId: string | undefined) =>
     !policy.adminsOnly || userId === policy.admin,
 }))
 
+import { members } from './memoryAccess.ts'
 import { buildMcpServer } from '../server/agents/mcp.ts'
 import { store } from '../server/canvas/store.ts'
+import { workspacesInUse } from '../server/canvas/heldWorkspaces.ts'
 import { unpublishLibrary } from '../server/canvas/components/componentLibrary.ts'
 
 /* The workspace library as an agent meets it: the same tools the resident
    agent runs (server/agents/componentTools.ts), over MCP. */
 
 const OWNER = 'owner-1'
+
+/* as server/wiring.ts does: opening a canvas reads what it goes by of its workspace */
+store.keepPerCanvas(workspacesInUse)
 const AGENT = { agent_name: 'Tester' }
 
 let client: Client
@@ -52,7 +55,12 @@ async function call(
 }
 
 let workspaces = 0
-const createWorkspace = (_name: string, _owner: string) => ({ id: `ws-${++workspaces}` })
+/** A workspace this account is a plain member of: an owner or admin would open every folder. */
+const createWorkspace = (_name: string, member: string) => {
+  const id = `ws-${++workspaces}`
+  members.set(id, new Map([[member, 'member']]))
+  return { id }
+}
 
 async function workspaceCanvas(name: string, workspaceId: string) {
   const canvas = store.createCanvas(name, OWNER)

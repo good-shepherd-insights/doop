@@ -17,6 +17,7 @@ vi.mock('../server/db/writes/actorFrameRows.ts', () => ({
   alignActorFrameRows: async () => {},
 }))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 vi.mock('../server/assets/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 /* the open and a page read reach the actor through the generated client: the played actor */
 const current = vi.hoisted(() => ({ actor: undefined as unknown }))
@@ -435,10 +436,10 @@ describe('the feeder of an actor canvas', () => {
         },
       }
     })
-    vi.spyOn(persist, 'saveComment').mockImplementation((rows, { id }) =>
-      rows.put(canvases, { id, name: 'A comment', createdAt: 1, updatedAt: 1 }),
-    )
-    vi.spyOn(RowBatch.prototype, 'store').mockRejectedValueOnce(new Error('database unavailable')).mockResolvedValue()
+    vi.spyOn(persist, 'insertComment')
+      .mockRejectedValueOnce(new Error('database unavailable'))
+      .mockImplementation(async (comment) => [comment])
+    vi.spyOn(RowBatch.prototype, 'store').mockResolvedValue()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const comment = () =>
       runOperation('a comment', canvasId, () => {
@@ -446,9 +447,7 @@ describe('the feeder of an actor canvas', () => {
         return actions.addElementComment(one!, { selector: 'body > main', text: 'Bigger' }, 'Ada', 'ada')
       })
     await expect(comment()).rejects.toMatchObject({ code: 'not_saved' })
-    expect(await actions.comments(canvasId)).toEqual([])
     await expect(comment()).resolves.toMatchObject({ elementId: 'abc123' })
-    expect(await actions.comments(canvasId)).toHaveLength(1)
   })
 
   it('keeps what the actor committed when the caller throws afterwards', async () => {
@@ -560,7 +559,7 @@ describe('the feeder of an actor canvas', () => {
       )
     }
     const tasksOn = async (frameId: string) =>
-      (await actions.tasks(canvasId)).filter((task) => task.frameIds?.includes(frameId))
+      (await persist.readTasks(canvasId)).filter((task) => task.frameIds?.includes(frameId))
     const lastActivity = () => activityOf(canvasId)[0]!
 
     it('files a person’s drawing as theirs, never as an agent designing it', async () => {

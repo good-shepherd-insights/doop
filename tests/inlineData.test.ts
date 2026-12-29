@@ -2,9 +2,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CustomFont } from '../shared/fonts'
+import { streamChunk } from './support/streamChunk.ts'
 
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 /* the library itself is tested in fontLibrary.server.test.ts: here, what reaches it */
@@ -14,7 +16,7 @@ vi.mock('../server/assets/fonts.ts', async (importOriginal) => {
   return {
     ...real,
     fontsForCanvas: () => [],
-    canUseScope: (scope: { workspaceId?: string }, userId: string) => !scope.workspaceId || userId === 'member',
+    canUseScope: async (scope: { workspaceId?: string }, userId: string) => !scope.workspaceId || userId === 'member',
     addFont: async (scope: unknown, user: { id: string }, buf: Buffer, fileName: string): Promise<CustomFont> => {
       added.push({ scope, user, fileName, size: buf.length })
       return {
@@ -532,7 +534,7 @@ describe('over MCP', () => {
     await call('create_frame', { canvas_id: canvasId, name: 'Stream', html: doc('') })
     const frameId = frames().find((frame) => frame.name === 'Stream')!.id
     const person = actions.resolveActor({ name: 'Kevin', kind: 'user' })
-    actions.appendFrameHtml(frameId, openCardDoc, person, { start: true, done: true })
+    await streamChunk(frameId, openCardDoc, person, { start: true, done: true })
     expect(actions.isFrameMidStream(frameId)).toBe(false)
     expect(actions.takeComponentIssues(frameId).map((issue) => issue.code)).toContain('unclosed_use')
   })
