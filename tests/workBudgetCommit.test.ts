@@ -86,15 +86,7 @@ import { settleIdleStreams } from '../server/canvas/canvasWrites.ts'
 import * as propagation from '../server/canvas/frames/propagation.ts'
 import { blankComponent } from '../server/canvas/components/components.ts'
 import { publishedOn, publishLibrary } from '../server/canvas/components/componentLibrary.ts'
-import {
-  createComponentFromElement,
-  createComponentFromHtml,
-  deleteComponent,
-  detachAllInstances,
-  importComponent,
-  restoreComponent,
-  updateComponent,
-} from '../server/canvas/components/componentActions.ts'
+import { deleteComponent, detachAllInstances, importComponent } from '../server/canvas/components/componentActions.ts'
 import { runComponentTool, type ToolContext } from '../server/agents/componentTools.ts'
 import { reviewWrittenFrame } from '../server/agents/frameReview.ts'
 import { execTool, newRunState } from '../server/agents/resident.ts'
@@ -106,6 +98,13 @@ import { restingHtml, wakingHtml } from '../server/canvas/frames/frameRest.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { streamChunk } from './support/streamChunk.ts'
 import { changeInstances, insertInstance } from '../server/canvas/frames/frameInstances.ts'
+import { restoreVersion } from '../server/canvas/frames/frameRestore.ts'
+import {
+  createComponentFromElement,
+  createComponentFromHtml,
+  restoreComponent,
+  updateComponent,
+} from '../server/canvas/frames/frameComponents.ts'
 
 /** The modelled database's own parsing (a row made compact, a row read back) is not part of
  *  the operation under test: it is not counted, and never the parse that is made slow. */
@@ -411,7 +410,13 @@ const OPERATIONS: Record<string, Case> = {
   },
   'restoring a frame version': {
     prepare: replaced,
-    run: ({ page }, version) => actions.restoreFrameVersion(page.id, version as FrameVersion, actor),
+    run: ({ page }, version) =>
+      restoreVersion({
+        type: 'restore-version',
+        frameId: page.id,
+        versionId: (version as FrameVersion).id,
+        actor,
+      }),
   },
   /* ---- streams ---- */
   'a stream chunk that uses a canvas component': {
@@ -840,8 +845,8 @@ describe('a refusal while a main is being updated', () => {
     const before = memory(canvas)
     /* all but a few bytes of the budget are gone before the update begins */
     const filler = `<p>${'x'.repeat(1024 * 1024 - 20)}</p>`.slice(0, 1024 * 1024 - 4)
-    expect(() =>
-      runOperation('mcp update_component', canvas.id, () => {
+    await expect(
+      runOperation('mcp update_component', canvas.id, async () => {
         parse(filler)
         return updateComponent(
           canvas.id,
@@ -850,7 +855,7 @@ describe('a refusal while a main is being updated', () => {
           actor,
         )
       }),
-    ).toThrow(WorkBudgetError)
+    ).rejects.toThrow(WorkBudgetError)
     expect(memory(canvas)).toEqual(before)
   })
 })

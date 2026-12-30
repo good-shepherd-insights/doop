@@ -56,7 +56,6 @@ export const POINTING_UP = {
     'canvas/actor/actorFrames',
     'canvas/canvasBackend',
     'canvas/frames/frameHtml',
-    'workspaces/accessReads',
   ],
   'db/writes/actorFrameRows': ['canvas/actor/actorFrames', 'canvas/frames/frameHtml'],
   'db/writes/canvasRow': ['canvas/frames/frameCopies', 'canvas/frames/frameSnapshot'],
@@ -83,5 +82,5 @@ export const POINTING_UP = {
   'ops/stallWatchdog': ['canvas/workBudget'],
   'workspaces/access': ['canvas/store'],
   'workspaces/entitlements': ['canvas/store'],
-  'workspaces/workspaces': ['assets/fontLibrary', 'canvas/actor/actorFrames', 'canvas/canvasRows', 'canvas/store'],
+  'workspaces/workspaces': ['canvas/actor/actorFrames', 'canvas/canvasRows', 'canvas/store'],
 }

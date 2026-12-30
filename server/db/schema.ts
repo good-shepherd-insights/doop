@@ -67,7 +67,7 @@ export const liveActivityStarters = pgTable('live_activity_starters', {
  * in ./data) during development, a managed Postgres via DATABASE_URL in
  * production. Timestamps are epoch-ms bigints to match the in-memory types.
  * What belongs to an account or a workspace has a foreign key to it and goes
- * with it. Frames and components have none: they are written in the
+ * with it, but for canvases, which leave a workspace that is deleted. Frames and components have none: they are written in the
  * background, and the order of their rows should not matter.
  */
 
@@ -98,10 +98,10 @@ export const canvases = pgTable(
     copyCount: integer('copy_count').notNull().default(0),
     /** the shared workspace this canvas lives in; null = the owner's personal
      *  space. Every workspace member can open a workspace canvas. */
-    workspaceId: text('workspace_id'),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'set null' }),
     /** the folder of its workspace it is filed in (folders below); null = the
      *  workspace's top level */
-    folderId: text('folder_id'),
+    folderId: text('folder_id').references(() => folders.id, { onDelete: 'set null' }),
     /** 'actor': frames, components, their revisions and design tokens live in the canvas's
      *  actor, and this database holds none of them (server/canvas/actor/actorFrames.ts,
      *  server/canvas/actor/actorContent.ts); null: the frames, components, component_revisions and
@@ -128,6 +128,7 @@ export const canvases = pgTable(
   (t) => [
     index('canvases_owner_idx').on(t.ownerId),
     index('canvases_workspace_idx').on(t.workspaceId),
+    index('canvases_folder_idx').on(t.folderId),
     index('canvases_pending_actor_revoke_idx')
       .on(t.id)
       .where(sql`${t.pendingActorRevoke} is not null`),
@@ -435,7 +436,7 @@ export const frames = pgTable(
     rotation: doublePrecision('rotation'),
     approval: jsonb('approval').$type<FrameApproval>(),
     /** What the frame's stored HTML says of it, written with it (server/canvas/frames/storedText.ts): its length
-     *  (0 for a blank one), its own colors and fonts, the page it is synced from. True, with its
+     *  (0 for a blank one), its own colors and fonts, the page it is synced from, where it was imported from. True, with its
      *  `component_refs`, while `outline_at` is `updated_at`: a frame saved by a release without
      *  these moves only the second. Null: not known until the frame's next save. */
     outlineAt: bigint('outline_at', { mode: 'number' }),
@@ -443,6 +444,9 @@ export const frames = pgTable(
     colors: jsonb('colors').$type<string[]>(),
     fonts: jsonb('fonts').$type<string[]>(),
     syncMarker: text('sync_marker'),
+    /** `github:<connection id>`, `meta:<ad id>` or `web:<address>` (server/canvas/frames/importMarker.ts), '' for a
+     *  frame that was not imported. Null: last saved by a release without the column, so its HTML has to say. */
+    importedFrom: text('imported_from'),
   },
   (t) => [index('frames_canvas_idx').on(t.canvasId)],
 )
@@ -963,8 +967,8 @@ export const componentRevisions = pgTable(
 
 /** What a workspace library has published: one snapshot per component of a
  *  library canvas. A canvas is a library while it has rows here, and serves the
- *  workspace it is in at that moment (read from the canvas, not stored). Small
- *  and read on frame writes, so mirrored in memory (server/canvas/components/componentLibrary.ts). */
+ *  workspace it is in at that moment (read from the canvas, not stored). Read with
+ *  the canvas (server/db/publication.ts). */
 export const libraryComponents = pgTable(
   'library_components',
   {
