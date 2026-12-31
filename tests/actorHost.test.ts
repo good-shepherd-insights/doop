@@ -1,7 +1,8 @@
+import { expectText } from './support/expectText.ts'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Actor, Frame } from '../shared/types.ts'
 import { activityOf, filedVersions } from './support/persistStandIn.ts'
-import type { PageCopy } from '../server/canvas/store.ts'
+import type { PageCopy } from '../server/canvas/canvasCopies.ts'
 
 /* the component and token rows the server stores, kept to compare */
 const rows = vi.hoisted(() => [] as { canvasId: string; row: string }[])
@@ -37,6 +38,7 @@ vi.mock('../server/workspaces/workspaces.ts', async (original) => ({
 const { actors } = await import('../server/canvas/actor/actorClient.ts')
 const actions = await import('../server/canvas/actions.ts')
 const { store } = await import('../server/canvas/store.ts')
+const { setWorkspace } = await import('../server/canvas/canvasSharing.ts')
 const { createComponentFromHtml, updateComponent } = await import('../server/canvas/frames/frameComponents.ts')
 const { FrameVersionConflict, runCanvasWrite, settleIdleStreams, wireCanvasWrites, WRITE_COMMANDS } =
   await import('../server/canvas/canvasWrites.ts')
@@ -240,7 +242,7 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
       expect(run.actor).toEqual({ result: { ok: false, element }, versions: [], activity: [], sent: [] })
       expect(run.local).toEqual(run.actor)
     }
-    const [held] = await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Typed!])
+    const [held] = await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Typed])
     expect(held!.html).toContain(title('Title'))
   })
 
@@ -364,8 +366,8 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
     const deleted = await both<Frame>((_side, ids) => ({ type: 'delete-frame', frameId: ids.Made!, actor: ada }))
     expect(shape(deleted.actor.result)).toEqual(shape(deleted.local.result))
     expect(deleted.actor.activity).toEqual(deleted.local.activity)
-    expect(store.getFrame(pair.actor.frames.Made!)).toBeUndefined()
-    expect(await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Made!])).toEqual([])
+    expect(store.getFrame(pair.actor.frames.Made)).toBeUndefined()
+    expect(await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Made])).toEqual([])
   })
 
   it('takes the Doop Agent back to an earlier version as the local host does', async () => {
@@ -393,7 +395,8 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
       )
       expect(redesign.is_error).toBeUndefined()
       const listed = await execTool(call('list_frame_versions', { frame_id: frameId }), canvasId, doop, newRunState())
-      const [before] = (JSON.parse(String(listed.content)) as { versions: { id: string; savedBy: string }[] }).versions
+      const [before] = (JSON.parse(expectText(listed.content)) as { versions: { id: string; savedBy: string }[] })
+        .versions
       expect(before!.savedBy).toBe('Ada')
       const restored = await execTool(
         call('restore_frame_version', { frame_id: frameId, version_id: before!.id }),
@@ -402,13 +405,13 @@ describe.skipIf(!ACTORS)('the actor host of an actor canvas', { timeout: 120_000
         newRunState(),
       )
       expect(restored.is_error).toBeUndefined()
-      answers[side] = String(restored.content).replaceAll(frameId, 'F').replaceAll(before!.id, 'V')
+      answers[side] = expectText(restored.content).replaceAll(frameId, 'F').replaceAll(before!.id, 'V')
     }
     expect(answers.actor).toBe(answers.local)
     expect(frameOf('actor', 'Versioned')!.html).toContain('<h1>Before</h1>')
     expect(shape(frameOf('actor', 'Versioned'))).toEqual(shape(frameOf('local', 'Versioned')))
     /* the actor holds what it wrote: the restore went through it, not around it */
-    const [held] = await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Versioned!])
+    const [held] = await actors.CanvasActor.get(claimed.id).frames([pair.actor.frames.Versioned])
     expect(held!.html).toContain('<h1>Before</h1>')
     /* and the redesign the restore replaced is on file on both, so it can be undone */
     for (const side of ['local', 'actor'] as const)
@@ -457,7 +460,7 @@ describe.skipIf(!ACTORS)('every command family on the actor host', { timeout: 24
       () => {},
     )
     wireCanvasWrites()
-    for (const id of [local.id, claimed.id, library.id]) await store.setWorkspace(id, WORKSPACE)
+    for (const id of [local.id, claimed.id, library.id]) await setWorkspace(id, WORKSPACE)
     /* what the library publishes: a button naming one of its tokens */
     actions.createTokens(library.id, [{ name: 'space', type: 'spacing', value: '12px' }], ada)
     await createComponentFromHtml(
@@ -629,7 +632,7 @@ describe.skipIf(!ACTORS)('every command family on the actor host', { timeout: 24
     }
     const content = await actor.content()
     expect(content.tokens.map((row) => row.token)).toEqual(
-      store.getTokens(claimed.id).map((token) => JSON.parse(JSON.stringify(token))),
+      store.getTokens(claimed.id).map((token) => JSON.parse(JSON.stringify(token)) as unknown),
     )
     expect(content.components.map((entry) => `${entry.id}@${entry.rev}`).sort()).toEqual(
       store

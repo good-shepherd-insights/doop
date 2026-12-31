@@ -1,3 +1,4 @@
+import { expectText } from './support/expectText.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,10 +9,12 @@ import { decisionsOf, storedComments } from './support/persistStandIn.ts'
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/workspaces/customAgents.ts', () => import('./support/shippedAgents.ts'))
+vi.mock('../server/canvas/canvasSettings.ts', { spy: true })
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 const actions = await import('../server/canvas/actions.ts')
 const persist = await import('../server/db/persist.ts')
+const settings = await import('../server/canvas/canvasSettings.ts')
 const { store } = await import('../server/canvas/store.ts')
 const { buildMcpServer } = await import('../server/agents/mcp.ts')
 const { agentTouch, agentsInRoom, startPresenceExpiry } = await import('../server/realtime/presence.ts')
@@ -49,7 +52,7 @@ async function overMcp(name: string, args: Record<string, unknown>): Promise<Ans
 
 async function inRun(name: string, input: Record<string, unknown>): Promise<Answer> {
   const result = await execTool({ type: 'tool_use', id: 't1', name, input }, canvasId, actor(), newRunState())
-  return { error: result.is_error === true, body: body(String(result.content)) }
+  return { error: result.is_error === true, body: body(expectText(result.content)) }
 }
 
 /** Each surface's answer to the same call, made on the canvas as the other left it. */
@@ -165,7 +168,7 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
   })
 
   it('says a change was not saved, in the words a person gets', async ({ onTestFinished }) => {
-    const rename = vi.spyOn(store, 'renameCanvas').mockImplementation(() => {
+    const rename = vi.mocked(settings.renameCanvas).mockImplementation(() => {
       throw new NotSaved(new Error('Failed query: update "canvases"'))
     })
     onTestFinished(() => rename.mockRestore())
@@ -358,14 +361,13 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
     expect(again.run).toEqual(again.mcp)
   })
 
-  it('skips capture across both agent surfaces and automatic feedback sources', async () => {
+  it('skips capture across both agent surfaces and resolved comments', async () => {
     actions.setDecisionCapture(canvasId, false)
     const saved = await both('save_decision', { decision: 'Keep corners round' })
     expect(saved.mcp.body).toMatchObject({ saved: false })
     expect(saved.run).toEqual(saved.mcp)
     const { captureDecision } = await import('../server/canvas/actions/memory.ts')
-    for (const source of ['feedback', 'comment'] as const)
-      captureDecision(canvasId, { source, from: 'Designer', text: 'Use orange' })
+    captureDecision(canvasId, { source: 'comment', from: 'Designer', text: 'Use orange' })
     expect(decisionsOf(canvasId)).toEqual([])
   })
 

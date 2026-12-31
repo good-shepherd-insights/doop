@@ -25,7 +25,7 @@ page: [INDEX.md](INDEX.md).
   selection language, and `elementPath` (`shared/elementPath.ts`) is the one function that writes it.
 - Element links use `/c/<canvasId>?frame=<frameId>&element=<data-doop-id>` (no selector form,
   and no backwards compatibility for the old one). `src/lib/elementLink.ts` owns copying from the
-  element menu and Layers menu, stamping first when the element has no id; `Stage.tsx`
+  element menu and Layers menu, stamping first when the element has no id; `stage/useStageLinks.ts`
   focuses its page and frame; `frame/useFrameSelection.ts` resolves the id in the ready iframe, including
   script-created elements, re-picks the positional path so the Layers panel follows, and falls
   back to frame details if nothing carries the id. Browser regressions in
@@ -33,7 +33,7 @@ page: [INDEX.md](INDEX.md).
   clipboard round trips, history and script-created or script-removed elements.
   Links inside a frame are followed with ⌘-click (Ctrl elsewhere) in Select (`resolveFrameLink`),
   every link the way a browser would take it: a link to a frame of the open canvas moves the camera
-  there (`Stage.followFrameLink`), a page link switches to that page, `#id` scrolls the frame's own
+  there (`stage/useStageLinks.ts`), a page link switches to that page, `#id` scrolls the frame's own
   document (`doop:anchor`; a bare `#` to the top), and anything else opens in a new tab (a relative
   path against Doop's origin; the system browser in the desktop shell), `mailto:` and `tel:` in
   their app. Never followed: a scheme outside http(s), mailto and tel (`javascript:`, `data:`), and
@@ -106,7 +106,7 @@ page: [INDEX.md](INDEX.md).
   comment, `editorOpeningSearch` supplies the last page viewed on this canvas to both the room
   join and the store's `setCanvas`, so the first paint is already on that page. A rejoin
   keeps the page the person is on. `followPageInUrl` (`src/lib/pageUrl.ts`, mounted by
-  `CanvasPage`) then keeps the address bar on the open page with `history.replaceState`,
+  `useCanvasVisit`) then keeps the address bar on the open page with `history.replaceState`,
   so Back leaves the canvas rather than walking page
   switches: `pageSearch` drops `page` on the default page, leaves a frame link on the open page
   alone, drops a frame, element or comment link to another page, and keeps every other parameter.
@@ -132,7 +132,7 @@ page: [INDEX.md](INDEX.md).
 ## Camera and view
 
 - Web and desktop keep the last page and up to 64 page cameras per canvas and account in local
-  storage (`src/lib/canvasViews.ts`). Guests keep them in memory for the visit. Stage saves after
+  storage (`src/lib/canvasViews.ts`). Guests keep them in memory for the visit. `stage/usePageCamera.ts` saves after
   a move settles, before switching pages or following someone, and when hidden or closed. Reopening
   keeps the same world point centred at the saved zoom, even in a resized window. Frame and comment
   links focus their targets first. A page without a saved camera gets its usual initial fit.
@@ -149,6 +149,7 @@ page: [INDEX.md](INDEX.md).
   even out of process. The document keeps its design viewport. The drag preview uses the same
   density. k rounds up to a whole number from 1 to 16 so the iframe box stays on whole pixels.
   Newly mounted frames and standalone shapes start at the current density only on screen.
+  A page that opens gets its density while it is still covered (`usePageCover`), with no wait and no snapshot.
   If the camera zooms out during startup they drop the excess before showing the first document.
   This avoids a stage capture during the next press (`drawingShapes.browser.test.ts`,
   `drawingGeometry.browser.test.ts`, `parkedFrames.browser.test.ts`).
@@ -235,7 +236,7 @@ page: [INDEX.md](INDEX.md).
   Session replay stops recording a parked document (`data-doop-park`, `src/lib/frameReplay.ts`) and
   records it afresh when it returns. Browsers without `moveBefore` leave documents in the world.
   Tests include `parkedFrames.fast.test.ts`, `parkedFrames.browser.test.ts` and `frameReplay.browser.test.ts`.
-- Following (`src/lib/follow.ts`, the loop in `Stage.tsx`, `FollowFrame.tsx`): every face in the
+- Following (`src/lib/follow.ts`, the loop in `stage/useFollowCamera.ts`, `FollowFrame.tsx`): every face in the
   presence stack is a toggle. A person is followed by their camera (`cameraToFollow`). An agent is
   followed to the frame it works on (`agentFollowFrame`, by `locatePresence`), fitted into the open
   stage, onto its page first, and again whenever that frame changes, moves or grows. Agents leave
@@ -247,8 +248,11 @@ page: [INDEX.md](INDEX.md).
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read
-  by `code` (registry actions `pixel-grid`, `comments`, `cursors`). Hidden pins still show under
-  the Comment tool and for a thread that is open. Tests: `viewOptions.test.ts`, `zoomMenu.test.tsx`.
+  by `code` (registry actions `pixel-grid`, `comments`, `cursors`). Opening the
+  Comment tool, or comment mode in the prototype player, switches hidden pins back on (`showCommentPins`), and hiding
+  them puts the Comment tool away, so nobody posts a comment that does not show. A thread that is open shows either
+  way. ⇧C says which it did in a toast.
+  Tests: `viewOptions.test.ts`, `zoomMenu.test.tsx`, `hiddenCommentPins.browser.test.ts`.
 - The canvas's layout follows the window's width and the pointer (`readCanvasLayout` in `src/hooks/use-mobile.ts`;
   `phone:` and `desktop:` in CSS): `wide` past 900px, on a touch screen too; `narrow` from 640 to 900px with a mouse or
   trackpad, the desktop editor in a split pane; `phone` under 640px, or up to 900px on a touch screen, with the tool
@@ -268,7 +272,7 @@ page: [INDEX.md](INDEX.md).
   element panel and Agents flush columns (`Panel surface="docked"`), the bar a solid strip
   (`TopBar variant="docked"`), and the stage itself the gap between them (`Stage bounds`), so its
   rulers sit on its own edges and fits need no insets. Phones and ⌘. ignore it. `chromeLayout` in
-  `CanvasPage.tsx` holds both geometries; docked panels keep the stage at least 320px wide as far as their minimums allow, and ⌘V / image drops centre on the stage (`stageViewportSize`), not the window. Tests: `panelLayout.test.ts`, the docked case in
+  `src/components/canvas/` holds both geometries; docked panels keep the stage at least 320px wide as far as their minimums allow, and ⌘V / image drops centre on the stage (`stageViewportSize`), not the window. Tests: `panelLayout.test.ts`, the docked case in
   `fitSelection.browser.test.ts`.
 - The properties slot (the frame Inspector or the element panel) opens on a click on a frame's
   name or a pick of an element. An open Inspector follows frame titles and frame rows in Layers
@@ -323,7 +327,18 @@ page: [INDEX.md](INDEX.md).
   not got opens the frame's Inspector and says so. A chunk of a stream that was sent before the server had a change made
   here (the copy ⌘D made) does not take the pick away. Tests: `changedMeanwhile.browser.test.ts`,
   `frameHover.browser.test.ts`, `drawingMove.browser.test.ts`, `elementContextMenu.browser.test.ts`.
-- Each canvas visit owns an editor session (`src/lib/editorSession.ts`). `CanvasPage` opens it
+- Picks after somebody else's change: a pick is a path that counts elements, so another version of the frame can have
+  another layer there. Where one comes into the store (`pickAfter` in `store.ts`: the room, a page or actor read, a
+  rejoin, a refused save's answer) `src/lib/followPicks.ts` says where each picked layer is now. Only ids tell: the
+  layer's own (`data-doop-id`, its author's `id`, or a part's key in its instance), or that of the nearest layer around
+  it (else the body) while what that holds is the same. An id that is gone took its layer with it. Nothing is matched
+  by content, tag or place. A layer nobody can follow is let go of; with the last one the frame is deselected too, or ⌫
+  would delete it, except while a text or a comment is being written there (`writingIn`). A comment being written goes
+  with its layer, or on to the frame. Markup waiting to be saved from the HTML tab follows the same way or is dropped
+  with a notice, and an open Layers menu offers nothing once its frame has changed. Changes made here, undo and redo
+  leave the pick as it is. Tests: `followPicks.test.ts`, `overlappingEdits.browser.test.ts`,
+  `elementPanel.browser.test.ts`.
+- Each canvas visit owns an editor session (`src/lib/editorSession.ts`). `useCanvasVisit` (`src/components/canvas/`) opens it
   before connecting and disposes it on exit, including when returning to the same canvas.
   Start an async command with `beginMutation` in `src/lib/editorMutation.ts`. Its `submit`
   guards callbacks by visit, reconciles rejected items and reports one failure per command.
@@ -359,7 +374,7 @@ page: [INDEX.md](INDEX.md).
   element dropped between root rows is lifted out through `stackRoom` + `detachLayer`: a
   renumbering the drop needed is saved first and rides in the detach's own undo step (a
   `stack` entry leading the `transfer`), or stands as its own step when the lift is called off.
-  `Stage.tsx` mounts frames in creation order and paints them by `z-index` inside an isolated
+  `stage/FrameStack.tsx` mounts frames in creation order and paints them by `z-index` inside an isolated
   layer, since moving an iframe in the DOM reloads it. Tests: `frameStack.fast.test.ts`,
   `frameStackStore.test.ts`, `layersStack.test.tsx`.
 - Page background (`shared/pageBackground.ts`): a page may carry `background` (`#rrggbb`),
@@ -403,7 +418,7 @@ page: [INDEX.md](INDEX.md).
   back (`drawingMove.browser.test.ts`, `canvasClipboard.browser.test.ts`, `elementContextMenu.browser.test.ts`).
   Frames and standalone shapes get Move to
   page (`MoveToPageMenu`). ⌘L copies a link and ⇧⌘C a PNG of the selection.
-  `CanvasPage` lends the registry its modals and panels as the `ActionHost`. Chords (`chords.ts`)
+  `useCanvasCommands` (`src/components/canvas/`) lends the registry the page's dialogs and panels as the `ActionHost`. Chords (`chords.ts`)
   are `mod` (⌘ on a Mac, Ctrl elsewhere), ⌥ chords by `code`, `macOnly` / `notMac` per platform (⌘Y
   is outlines on a Mac, redo elsewhere), `global` for the two that act from fields (⌘K palette, ⌘/
   agent; a bare `/` opens the agent outside fields). A chord whose command is disabled or finds

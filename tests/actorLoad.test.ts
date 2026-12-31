@@ -30,11 +30,11 @@ vi.mock('ws', async (original) => ({
 const held = vi.hoisted(() => new Map<string, ActorFrame[]>())
 const calls = vi.hoisted(() => [] as string[])
 const actor = vi.hoisted(() => ({
-  index: vi.fn(),
-  frames: vi.fn(),
-  content: vi.fn(),
-  destroy: vi.fn(),
-  seed: vi.fn(),
+  index: vi.fn<(id: string) => Promise<unknown>>(),
+  frames: vi.fn<(id: string, ids: string[]) => Promise<ActorFrame[]>>(),
+  content: vi.fn<(id: string) => Promise<CanvasContent>>(),
+  destroy: vi.fn<(id: string) => Promise<void>>(),
+  seed: vi.fn<(id: string, part: unknown) => Promise<{ revision: number }>>(),
 }))
 vi.mock('../server/canvas/actor/actorClient.ts', () => ({
   actors: {
@@ -46,7 +46,7 @@ vi.mock('../server/canvas/actor/actorClient.ts', () => ({
         componentsOf: async () => [{ id: button.id, rev: 2, updatedAt: 1, def: definition }],
         revisionsOf: async () => [{ componentId: button.id, rev: 1, snapshot: earlier }],
         destroy: () => (calls.push('destroy'), actor.destroy(id)),
-        seed: () => (calls.push('seed'), actor.seed(id)),
+        seed: (part: unknown) => (calls.push('seed'), actor.seed(id, part)),
         accessVersion: async () => 1,
         editSettingsHeld: async () => null,
         configure: async (_settings: unknown, { version }: { version: number }) => ({ kept: true, version }),
@@ -62,6 +62,8 @@ const t = await import('../server/db/schema.ts')
 const persist = await import('../server/db/persist.ts')
 const { featureFlags } = await import('../server/accounts/featureFlags.ts')
 const { store } = await import('../server/canvas/store.ts')
+const { duplicateCanvas } = await import('../server/canvas/canvasCopies.ts')
+const { frameViewReader } = await import('../server/canvas/frames/unloadedFrames.ts')
 const { transaction } = await import('../server/db/writes/journal.ts')
 const { backendNamed, backendOf } = await import('../server/canvas/canvasBackend.ts')
 const { actorBackend } = await import('../server/canvas/actor/actorBackend.ts')
@@ -247,16 +249,19 @@ it('never drops a canvas from under its load', async () => {
 it.each(['index', 'frames'] as const)('leaves nothing open of a canvas deleted while its %s is read', async (call) => {
   const { id } = await canvasOnActor()
   let answer: (() => void) | undefined
-  const read = actor[call].getMockImplementation()!
-  actor[call].mockImplementationOnce(async (...args: unknown[]) => {
-    await new Promise<void>((resolve) => (answer = resolve))
-    return read(...args)
-  })
-  const loading = store.load(id).catch((error: Error) => error.message)
+  function delayed<Args extends unknown[], Result>(read: (...args: Args) => Promise<Result>) {
+    return async (...args: Args) => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      return read(...args)
+    }
+  }
+  if (call === 'index') actor.index.mockImplementationOnce(delayed(actor.index.getMockImplementation()!))
+  else actor.frames.mockImplementationOnce(delayed(actor.frames.getMockImplementation()!))
+  const loading = expect(store.load(id)).rejects.toThrow(/was closed while it loaded/)
   await vi.waitFor(() => expect(answer).toBeDefined())
   transaction(() => store.deleteCanvas(id))
   answer!()
-  expect(await loading).toMatch(/was closed while it loaded/)
+  await loading
   expect(store.canvases.has(id)).toBe(false)
   expect(actorBackend.isOpen(id)).toBe(false)
   await persist.settleWrites(() => undefined)
@@ -268,7 +273,7 @@ it.each(['index', 'frames'] as const)('leaves nothing open of a canvas deleted w
 async function canvasUsingButton() {
   actor.content.mockResolvedValue({
     ...noContent,
-    components: [{ id: button.id, length: 1 }],
+    components: [{ id: button.id, rev: 2, updatedAt: 1, length: 1 }],
     revisions: [{ componentId: button.id, rev: 1, length: 1 }],
   })
   const canvas = await canvasOnActor()
@@ -389,19 +394,32 @@ it('has a new canvas open before the operation that makes it commits, and follow
 it('opens a copy at the revision its actor was seeded with, and follows it once', async () => {
   vi.spyOn(featureFlags, 'has').mockReturnValue(true)
   const { id } = await canvasOnActor()
-  const copy = (await store.duplicateCanvas(id, 'owner', 'Ada'))!
+  await store.load(id)
+  const copy = (await duplicateCanvas(id, 'owner', 'Ada'))!
   await oneSocket(copy.id)
   expect(store.isLoaded(copy.id)).toBe(true)
   const reads = calls.length
   await store.load(copy.id)
   expect(calls).toHaveLength(reads)
-  expect((await store.frameViewReader(copy, [copy.frames[0]!.id], () => false)).revision()).toBe(1)
+  expect((await frameViewReader(copy, [copy.frames[0]!.id], () => false)).revision()).toBe(1)
+})
+
+it('seeds a copy with what the source’s actor holds, reading neither into memory', async () => {
+  vi.spyOn(featureFlags, 'has').mockReturnValue(true)
+  const { id } = await canvasOnActor()
+  const copy = (await duplicateCanvas(id, 'owner', 'Ada'))!
+  const seeded = actor.seed.mock.calls.flatMap(([, part]) => (part as { frames: ActorFrame[] }).frames)
+  expect(seeded.map(({ canvasId, name, html }) => [canvasId, name, html])).toEqual([
+    [copy.id, 'Home', '<p>Home</p>'],
+    [copy.id, 'Other', '<p>Other</p>'],
+  ])
+  expect([...store.getCanvas(id)!.frames, ...copy.frames].filter(htmlLoaded)).toEqual([])
 })
 
 it('reads views of a canvas that is not open without opening it', async () => {
   const { id, home } = await canvasOnActor()
   const canvas = (await store.open(id))!
-  const { read, revision } = await store.frameViewReader(canvas, [home.id], () => false)
+  const { read, revision } = await frameViewReader(canvas, [home.id], () => false)
   expect([read(home.id)?.html, revision()]).toEqual(['<p>Home</p>', 5])
   expect(htmlLoaded(store.getFrame(home.id)!)).toBe(false)
   expect(actorBackend.isOpen(id)).toBe(false)
@@ -412,11 +430,11 @@ it('keeps the earlier revisions of an idle canvas’s components, which come wit
   const { id } = await canvasUsingButton()
   const read = vi.spyOn(persist, 'readComponentRevisions')
   await store.open(id)
-  await store.loadRevisions(id)
+  await store.revisions.load(id)
   feeding = true
   store.evictIdle(MINUTE, later(60))
   expect(store.getComponents(id)[0]!.history.map((entry) => entry.rev)).toEqual([1])
-  expect(store.revisionsGate(id)).toBeUndefined()
+  expect(store.revisions.gate(id)).toBeUndefined()
   expect(read).not.toHaveBeenCalled()
 })
 
